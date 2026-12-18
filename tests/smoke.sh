@@ -78,7 +78,9 @@ printf 'PASS  SSH configuration and fresh login guards\n'
 # Use fake service management only inside this test shell.
 target="$SSH_DIR/00-xops-password.conf"
 sshd_config() {
-    if [[ $1 == -t ]]; then [[ ${bad_config:-0} == 0 ]]; return; fi
+    # The mock runs inside the EXIT trap too: return the simulated sshd status,
+    # not the status of the cancellation that triggered the trap.
+    if [[ $1 == -t ]]; then return "${bad_config:-0}"; fi
     printf 'pubkeyauthentication yes\n'
     if [[ -f $target && ${ignored:-0} == 0 ]]; then
         printf 'passwordauthentication no\nkbdinteractiveauthentication no\n'

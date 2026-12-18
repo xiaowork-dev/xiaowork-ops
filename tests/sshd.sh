@@ -58,12 +58,19 @@ login
 # Failed verification must leave password login unchanged.
 if ssh_policy lock <<< $'y\n'; then exit 1; fi
 [[ ! -e $SSH_DIR/00-xops-password.conf ]]
-# A fresh sshd event must be observed via journald, not a fabricated log line.
-ssh_policy lock < <(
+# Verify the fresh login and reconnect under the temporary policy each time.
+lock_input() {
     printf 'y\n'; sleep 1; login; sleep 1; printf '\n'
-    # Reconnect under the temporary policy before confirming in lowercase.
-    sleep 1; login && printf 'y\n'
-)
+    sleep 1; login && printf '%s\n' "$1"
+}
+if ssh_policy lock < <(lock_input N) > "$T/cancel" 2>&1; then exit 1; fi
+cat "$T/cancel"
+grep -q '已恢复修改前的 SSH 配置' "$T/cancel"
+[[ ! -e $SSH_DIR/00-xops-password.conf ]]
+settings=$(sshd_config -T)
+grep -qx 'passwordauthentication yes' <<< "$settings"
+printf 'PASS  real OpenSSH: N cancelled the temporary lock and restored the policy\n'
+ssh_policy lock < <(lock_input y)
 check_policy lock
 sleep 1
 login
