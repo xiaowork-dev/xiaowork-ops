@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # No root, no external network and no real SSH configuration.
 set -eo pipefail
+trap 'printf "FAIL  tests/smoke.sh:%s\n" "$LINENO" >&2' ERR
 cd "$(dirname "$0")/.."
 # shellcheck source=xops.sh
 source ./xops.sh
@@ -94,13 +95,16 @@ systemctl() {
 for fault in bad_config ignored no_timer bad_reload drift; do
     printf -v "$fault" 1
     reject apply_policy lock fixture "$target" <<< y
-    [[ ! -e $target ]]
+    [[ ! -e $target ]] || { echo "Policy left behind after $fault" >&2; exit 1; }
     unset "$fault"
 done
+printf 'PASS  SSH configuration, timer, reload and pre-save failure handling\n'
 # Only a single Y/y commits. N/n cancels immediately, even with a queued yes.
 for reply in n N; do
-    if apply_policy lock fixture "$target" <<< "$reply"$'\ny' > "$T/undo" 2>&1; then exit 1; fi
-    grep -q '密码登录 .*已开启 (yes)' "$T/undo"
+    if apply_policy lock fixture "$target" <<< "$reply"$'\ny' > "$T/undo" 2>&1; then
+        cat "$T/undo" >&2; exit 1
+    fi
+    grep -q '密码登录 .*已开启 (yes)' "$T/undo" || { cat "$T/undo" >&2; exit 1; }
     [[ ! -e $target ]]
 done
 reject apply_policy lock fixture "$target" </dev/null
@@ -110,10 +114,10 @@ reject apply_policy lock fixture "$target" <<< $'\nkeep\nyes'
 # A typo after 1 s must not extend the 2 s test window to accept a late Y.
 LOCK_CONFIRM_SECONDS=2 reject confirm_lock < <(sleep 1; printf 'typo\n'; sleep 1.5; printf 'Y\n')
 apply_policy lock fixture "$target" <<< Y > "$T/saved"
-grep -q '密码登录 .*已关闭 (no)' "$T/saved"
+grep -q '密码登录 .*已关闭 (no)' "$T/saved" || { cat "$T/saved" >&2; exit 1; }
 apply_policy restore fixture "$target" >/dev/null
 apply_policy lock fixture "$target" <<< $'keep\n\n y \r' > "$T/retry" 2>&1
-[[ $(grep -c '输入无效' "$T/retry") -eq 2 ]]
+[[ $(grep -c '输入无效' "$T/retry") -eq 2 ]] || { cat "$T/retry" >&2; exit 1; }
 grep -q '已保存：SSH 密码登录和键盘交互已关闭' "$T/retry"
 printf 'PASS  Y/y confirmation, N/n rollback, retry, fixed deadline and final status\n'
 cmp -s "$target" <(policy_text lock)
