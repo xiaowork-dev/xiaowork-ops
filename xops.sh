@@ -196,13 +196,11 @@ confirm_lock() {
         remaining=$((deadline - SECONDS))
         (( remaining > 0 )) || break
         printf '新连接成功后，输入 Y 保存，N 撤销（不分大小写，剩余 %d 秒）：' "$remaining"
-        IFS=$' \t\r' read -r -t "$remaining" reply || break
+        IFS= read -r -t "$remaining" reply || break
         (( SECONDS < deadline )) || break
-        case $reply in
-            [Yy]) return 0 ;;
-            [Nn]) warn '已取消保存。'; return 1 ;;
-            *) warn '输入无效，请输入 Y 或 N 后回车。' ;;
-        esac
+        if [[ $reply =~ ^[[:space:]]*[Yy][[:space:]]*$ ]]; then return 0; fi
+        if [[ $reply =~ ^[[:space:]]*[Nn][[:space:]]*$ ]]; then warn '已取消保存。'; return 1; fi
+        warn '输入无效，请输入 Y 或 N 后回车。'
     done
     printf '\n'
     fail '确认超时或输入中断，未保存。'

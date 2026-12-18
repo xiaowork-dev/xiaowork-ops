@@ -113,12 +113,20 @@ reject apply_policy lock fixture "$target" </dev/null
 reject apply_policy lock fixture "$target" <<< $'\nkeep\nyes'
 [[ ! -e $target ]]
 [[ $LOCK_CONFIRM_SECONDS == 120 ]]
-# A typo after 1 s must not extend the 2 s test window to accept a late Y.
-LOCK_CONFIRM_SECONDS=2 reject confirm_lock < <(sleep 1; printf 'typo\n'; sleep 1.5; printf 'Y\n')
+# Advance the clock between reads without writing to a closed timeout pipe.
+(
+    read() { builtin read "$@" || return 1; SECONDS=$((SECONDS + 65)); }
+    if confirm_lock <<< $'typo\ny' > "$T/deadline" 2>&1; then exit 1; fi
+    grep -q '剩余 5[0-9] 秒' "$T/deadline" || { cat "$T/deadline" >&2; exit 1; }
+)
+# Also exercise a real timed read and the EXIT rollback with an idle terminal.
+LOCK_CONFIRM_SECONDS=1 reject apply_policy lock fixture "$target" < <(sleep 2)
+[[ ! -e $target ]]
+printf 'PASS  cancel, disconnect and non-renewable timeout\n'
 apply_policy lock fixture "$target" <<< Y > "$T/saved"
 grep -q '密码登录 .*已关闭 (no)' "$T/saved" || { cat "$T/saved" >&2; exit 1; }
 apply_policy restore fixture "$target" >/dev/null
-apply_policy lock fixture "$target" <<< $'keep\n\n y \r' > "$T/retry" 2>&1
+apply_policy lock fixture "$target" <<< $'keep\n\n y \r' > "$T/retry" 2>&1 || { cat "$T/retry" >&2; exit 1; }
 [[ $(grep -c '输入无效' "$T/retry") -eq 2 ]] || { cat "$T/retry" >&2; exit 1; }
 grep -q '已保存：SSH 密码登录和键盘交互已关闭' "$T/retry"
 printf 'PASS  Y/y confirmation, N/n rollback, retry, fixed deadline and final status\n'
