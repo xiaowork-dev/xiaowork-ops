@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # XOps — XiaoWork 的单文件 Linux 运维工具
 
-VERSION=0.1.1
+VERSION=0.2.0
 LOCK_CONFIRM_SECONDS=120
 SSH_DIR=/etc/ssh/sshd_config.d
 SSH_MAIN=/etc/ssh/sshd_config
 SSH_DAEMON=/usr/sbin/sshd
-GB_VERSION=5.5.1
+GB5_VERSION=5.5.1
+GB6_VERSION=6.7.3
+GB7_VERSION=7.1.2
 
 # 交互界面也支持无颜色终端和重定向。
 blue='' green='' yellow='' reset=''
@@ -382,22 +384,45 @@ disk_test() (
 
 # SHA-256 固定到已核对的官方发行包，下载或校验失败时绝不解压执行。
 gb_package() {
+    local version arch size space digest
     case $1 in
-        x86_64|amd64)  printf 'Linux 32037e55c3dc8f360fe16b7fbb188d31387ea75980e48d8cf028330e3239c404\n' ;;
-        aarch64|arm64) printf 'LinuxARMPreview 9eb3ca9ec32abf0ebe1c64002b19108bfea53c411c6b556b0c2689514b8cbd6f\n' ;;
-        *) fail "不支持 $1，Geekbench 5 目前支持 x86_64 和 ARM64。" ;;
+        5) version=$GB5_VERSION; space=384 ;;
+        6) version=$GB6_VERSION; space=768 ;;
+        7) version=$GB7_VERSION; space=1536 ;;
+        *) fail "不支持 Geekbench $1。"; return 1 ;;
     esac
+    case $2 in
+        x86_64|amd64)  arch=Linux ;;
+        aarch64|arm64) arch=LinuxARMPreview ;;
+        *) fail "不支持 $2，Geekbench $1 目前支持 x86_64 和 ARM64。"; return 1 ;;
+    esac
+    # size 为下载量，space 包含压缩包与解压空间，单位均为 MiB。
+    case "$1:$arch" in
+        5:Linux)           size=89;  digest=32037e55c3dc8f360fe16b7fbb188d31387ea75980e48d8cf028330e3239c404 ;;
+        5:LinuxARMPreview) size=106; digest=9eb3ca9ec32abf0ebe1c64002b19108bfea53c411c6b556b0c2689514b8cbd6f ;;
+        6:Linux)           size=218; digest=9b50bfa3e99007f3ebb1fa3e58732204b88834f24af528ab69c363052b5f4b52 ;;
+        6:LinuxARMPreview) size=183; digest=b4fc07767290e4a57392ae31211a6bfb888e8f78a90bc289d1dfca366c7e140b ;;
+        7:Linux)           size=462; digest=95bf6b6daaa69114fec0f512220e2465600151bd75af799a6548dcf427247c5f ;;
+        7:LinuxARMPreview) size=400; digest=fb3a63ed06e22361d130de68b7783c29657d0753f826e402c3f3253a5690ad22 ;;
+        *) return 1 ;;
+    esac
+    printf '%s %s %s %s %s\n' "$version" "$arch" "$size" "$space" "$digest"
 }
 
 geekbench() (
-    local spec arch digest name dir url
-    spec=$(gb_package "$(uname -m)") || return 1
-    read -r arch digest <<< "$spec"
-    name="Geekbench-$GB_VERSION-$arch"
+    local major=$1 spec version arch size space digest name dir url free_space
+    spec=$(gb_package "$major" "$(uname -m)") || return 1
+    read -r version arch size space digest <<< "$spec"
+    name="Geekbench-$version-$arch"
     url="https://geekbench-cdn.b-cdn.net/$name.tar.gz"
-    need curl tar sha256sum mktemp || return 1
+    need curl tar sha256sum mktemp df || return 1
     if (( EUID == 0 )); then need runuser || return 1; id nobody >/dev/null || return 1; fi
-    printf 'Geekbench %s · %s · 下载约 90–107 MiB，CPU 将高负载运行数分钟。\n' "$GB_VERSION" "$arch"
+    printf 'Geekbench %s · %s · 下载约 %s MiB，CPU 将高负载运行数分钟。\n' "$version" "$arch" "$size"
+    free_space=$(df -Pk /tmp | awk 'END{print $4}') || return 1
+    if [[ ! $free_space =~ ^[0-9]+$ ]] || (( free_space < space * 1024 )); then
+        fail "请为 /tmp 预留至少 $space MiB 空间，未下载跑分程序。"; return 1
+    fi
+    if [[ $major == 7 ]]; then warn 'GB7 的 Linux 版要求至少 4 GB 内存。'; fi
     warn '试用版会将机器信息和跑分上传到 Geekbench Browser，结果可能公开。请遵守软件许可。'
     confirm '同意上传并开始跑分？' || return 1
     dir=$(mktemp -d /tmp/.xops.XXXXXXXX) || return 1
@@ -413,11 +438,48 @@ geekbench() (
     if (( EUID == 0 )); then
         chmod 711 "$dir" && chmod 755 "$name" && chmod a+rX "$name"/* && chown nobody home || return 1
         cd -- "$name" || return 1
-        runuser -u nobody -- env -i PATH=/usr/bin:/bin HOME="$dir/home" TMPDIR="$dir/home" ./geekbench5
+        runuser -u nobody -- env -i PATH=/usr/bin:/bin HOME="$dir/home" TMPDIR="$dir/home" "./geekbench$major"
     else
         cd -- "$name" || return 1
-        HOME="$dir/home" TMPDIR="$dir/home" ./geekbench5
+        HOME="$dir/home" TMPDIR="$dir/home" "./geekbench$major"
     fi || { fail '跑分失败，请检查 /tmp 是否允许执行、系统依赖和网络。'; return 1; }
+)
+
+# 入口会继续下载组件。仅允许这两个固定来源，保留原脚本的交互输入。
+quality_test() (
+    local name url dir first status
+    local -a runner=(bash)
+    case $1 in
+        nq) name='NQ · NodeQuality 节点综合测试'; url='https://run.NodeQuality.com' ;;
+        tq) name='TQ · TcpQuality 网络质量测试'; url='https://tcpquality.ibsgss.uk/run' ;;
+        *) fail '未知的第三方测试。'; return 1 ;;
+    esac
+    need curl bash mktemp || return 1
+    if (( EUID != 0 )); then
+        need sudo || return 1
+        runner=(sudo -- bash)
+    fi
+    printf '%s\n来源：%s\n' "$name" "$url"
+    warn '将以 root 权限运行第三方脚本（普通用户使用 sudo），还会下载组件，可能消耗大量流量。'
+    if [[ $1 == nq ]]; then
+        warn 'NQ 会上传测试报告，可能包含 IP 地址和硬件信息。'
+    else
+        warn 'TQ 会连接外部测速节点，部分测试可能上传或分享结果。'
+    fi
+    confirm '信任该来源并开始测试？' || { warn '已取消，未下载。'; return 1; }
+    dir=$(mktemp -d /tmp/.xops.XXXXXXXX) || return 1
+    # 第三方工具可能在此挂载文件系统。只删入口文件，绝不递归删除残留目录。
+    trap 'rm -f -- "$dir/run.sh"; rmdir -- "$dir" 2>/dev/null || warn "测试目录仍有内容，请检查：$dir"' EXIT
+    trap 'exit 1' INT TERM HUP
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 90 \
+        --max-filesize 1048576 --output "$dir/run.sh" "$url" || { fail '测试脚本下载失败，未执行。'; return 1; }
+    if ! IFS= read -r first < "$dir/run.sh" || [[ $first != '#!/bin/bash' && $first != '#!/usr/bin/env bash' ]] ||
+       ! bash -n -- "$dir/run.sh" 2>/dev/null; then
+        fail '返回的内容不是有效的 Bash 入口脚本，未执行。'; return 1
+    fi
+    (cd -- "$dir" && "${runner[@]}" -- ./run.sh) || {
+        status=$?; warn "$name 未正常完成（退出码 $status）。"; return "$status"
+    }
 )
 
 # ── 菜单与命令行入口 ────────────────────────────────────────────────────
@@ -435,9 +497,12 @@ XOps $VERSION · XiaoWork Linux 运维工具
   restore             撤销 XOps 的密码禁用策略
   bench               性能测试菜单
   info                系统概况与磁盘占用
-  gb5                 Geekbench 5 CPU 跑分
+  gb                  GB 系列版本选择菜单
+  gb5 / gb6 / gb7     Geekbench 5 / 6 / 7 CPU 跑分
   cpu                 OpenSSL 单线程快速测试
   disk [目录]         256 MiB 顺序读写（默认当前目录）
+  nq                  NodeQuality 节点综合测试（第三方）
+  tq                  TcpQuality 网络质量测试（第三方）
   -h, --help          显示帮助
   -v, --version       显示版本
 HELP
@@ -450,13 +515,18 @@ menu() {
         case $page in
             main)
                 heading "XOps  v$VERSION   /   $(uname -n) · $(uname -m)"
-                printf '  1  SSH 登录管理       公钥 · 授权 · 禁用密码\n  2  机器性能测试       系统概况 · GB5 · CPU · 磁盘\n\n  0  退出\n' ;;
+                printf '  1  SSH 登录管理       公钥 · 授权 · 禁用密码\n  2  机器性能测试       系统 · GB 系列 · CPU · 磁盘 · NQ · TQ\n\n  0  退出\n' ;;
             ssh)
                 heading "01  /  SSH 登录管理   ·   本机用户 $(id -un)"
                 printf '  1  查看 SSH 全局策略\n  2  查看本账户的公钥指纹\n  3  粘贴并添加公钥\n  4  生成 Ed25519 密钥对，可选授权\n\n  5  开启公钥登录\n  6  验证密钥并禁用密码登录\n  7  撤销密码禁用策略\n\n  0  返回\n' ;;
             bench)
                 heading '02  /  机器性能测试'
-                printf '  1  系统概况与磁盘占用\n  2  Geekbench 5      单核 / 多核\n  3  CPU 快测          SHA-256\n  4  磁盘读写          256 MiB\n\n  0  返回\n' ;;
+                printf '  1  系统概况与磁盘占用\n  2  GB 系列          Geekbench 5 / 6 / 7\n  3  CPU 快测         SHA-256\n  4  磁盘读写         256 MiB\n\n'
+                printf '  5  NQ 综合测试      NodeQuality · 硬件 / IP / 网络\n  6  TQ 网络测试      TcpQuality · TCP 质量\n\n  0  返回\n' ;;
+            gb)
+                heading '02  /  GB 系列   ·   CPU 单核 / 多核'
+                printf '  1  GB5    Geekbench %s\n  2  GB6    Geekbench %s\n  3  GB7    Geekbench %s\n\n  0  返回\n' \
+                    "$GB5_VERSION" "$GB6_VERSION" "$GB7_VERSION" ;;
         esac
         printf '\n  请选择 › '
         IFS= read -r opt || return 0
@@ -476,12 +546,17 @@ menu() {
             ssh:6) action=lock ;;
             ssh:7) action=restore ;;
             bench:1) action=info ;;
-            bench:2) action=gb5 ;;
+            bench:2) menu gb; continue ;;
             bench:3) action=cpu ;;
             bench:4)
                 printf '测试目录 [当前目录]：'
                 IFS= read -r dir || return 0
                 disk_test "${dir:-.}" ;;
+            bench:5) action=nq ;;
+            bench:6) action=tq ;;
+            gb:1|gb:5) action=gb5 ;;
+            gb:2|gb:6) action=gb6 ;;
+            gb:3|gb:7) action=gb7 ;;
             *) warn '请输入菜单中的数字。'; continue ;;
         esac
         if [[ -n $action ]]; then main "$action"; fi
@@ -499,14 +574,15 @@ main() {
     [[ $(uname -s) == Linux ]] || { fail '除 keygen 外，请在 Linux 服务器上运行。'; return 1; }
     case ${1:-} in
         '') menu main ;;
-        ssh|bench) menu "$1" ;;
+        ssh|bench|gb) menu "$1" ;;
         keys) show_keys ;;
         add-key) add_key "${2:-}" ;;
         status|enable|lock|restore) admin "$1" ;;
         info) system_info ;;
         cpu) cpu_test ;;
         disk) disk_test "${2:-.}" ;;
-        gb5) geekbench ;;
+        gb5|gb6|gb7) geekbench "${1#gb}" ;;
+        nq|tq) quality_test "$1" ;;
         *) fail "未知命令：$1。请用 --help 查看用法。"; return 2 ;;
     esac
 }

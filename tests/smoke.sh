@@ -136,15 +136,8 @@ apply_policy restore fixture "$target" >/dev/null
 [[ ! -e $target && -z $(find "$SSH_DIR" -name '.xops.*' -print) ]]
 printf 'PASS  SSH transaction, timeout/cancel, validation and reload failures\n'
 
-[[ $(gb_package x86_64) =~ ^Linux\ [0-9a-f]{64}$ ]]
-[[ $(gb_package aarch64) =~ ^LinuxARMPreview\ [0-9a-f]{64}$ ]]
-reject gb_package unsupported
+bash tests/bench.sh
 if [[ $(uname -s) == Linux ]]; then
-    # Network disabled: a fake download must never pass the digest gate.
-    curl() { printf 'invalid' > gb.tar.gz; }
-    tar() { touch "$T/extracted"; }
-    reject geekbench <<< y
-    [[ ! -e $T/extracted ]]
     reject disk_test "$T" <<< n
     bash xops.sh info > "$T/info"
     grep -q CPU "$T/info"
@@ -154,4 +147,3 @@ if [[ $(uname -s) == Linux ]]; then
     [[ -z $(find "$T" -name '.xops.*' -print) ]]
     printf 'PASS  CPU output and temporary disk read/write cleanup\n'
 fi
-printf 'PASS  benchmark selection and safe defaults\n'

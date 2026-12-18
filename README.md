@@ -1,12 +1,12 @@
 # XOps · 小型 Linux 运维工具
 
-一个 Bash 文件，两个中文菜单：**SSH 登录管理**和**机器性能测试**。不常驻、不自动安装依赖，只有确认运行 Geekbench 5 时才从外网下载跑分程序。
+一个 Bash 文件，两个中文菜单：**SSH 登录管理**和**机器性能测试**。XOps 不常驻，打开菜单不会下载任何测试程序。Geekbench、NQ 和 TQ 都会先说明影响，确认后才下载运行。
 
 ```text
-  XOps  v0.1.1   /   vps · x86_64
+  XOps  v0.2.0   /   vps · x86_64
 
   1  SSH 登录管理       公钥 · 授权 · 禁用密码
-  2  机器性能测试       系统概况 · GB5 · CPU · 磁盘
+  2  机器性能测试       系统 · GB 系列 · CPU · 磁盘 · NQ · TQ
 
   0  退出
 ```
@@ -35,7 +35,7 @@ ssh -t alice@HOST 'bash ~/xops.sh'
 ## 01 · 从密码切换到密钥
 
 1. **在自己的电脑上**运行 `bash xops.sh keygen`（Linux、Git Bash 等），按提示设置密钥口令。已有密钥可跳过。新密钥保存在 `~/.ssh/xops_ed25519`，**只复制以 `ssh-ed25519` 开头的 `.pub` 公钥**，不要发送私钥。Windows PowerShell 也可用 `ssh-keygen -t ed25519` 在本地生成。
-2. **在服务器上**以目标账户运行 `bash xops.sh add-key`，粘贴公钥并核对指纹。`bash xops.sh status` 查看全局配置；仅当公钥登录未开启时运行 `bash xops.sh enable`。脚本只在处理系统策略时请求管理员权限，不要用 `sudo` 给普通用户生成或添加密钥。
+2. **在服务器上**以目标账户运行 `bash xops.sh add-key`，粘贴公钥并核对指纹。`bash xops.sh status` 查看全局配置；仅当公钥登录未开启时运行 `bash xops.sh enable`。SSH 菜单只在处理系统策略时请求管理员权限，不要用 `sudo` 给普通用户生成或添加密钥。
 3. **保留原会话，先确认能使用服务商的救援控制台。** 运行 `bash xops.sh lock`。出现提示后，从另一终端用同一账户建立一条新连接（按实际情况修改路径、端口和地址）：
 
    ```bash
@@ -68,15 +68,40 @@ ssh -t alice@HOST 'bash ~/xops.sh'
 
 ## 02 · 机器性能测试
 
-| 命令（`bash xops.sh …`） | 用途与影响 |
-| --- | --- |
-| `info` | 查看系统、架构、CPU、内存、负载、运行时间和磁盘空间，不跑分 |
-| `gb5` | Geekbench 5.5.1 CPU 测试，支持 x86_64 和 ARM64 预览版；见输出中的结果链接 |
-| `cpu` | `openssl speed` 单线程 SHA-256 快测，约 3 秒，不代表综合 CPU 性能 |
-| `disk [目录]` | 默认在当前目录临时顺序写入、读取 256 MiB，要求至少 512 MiB 剩余空间，结束后自动清理 |
+主菜单选择 **`2`**，或直接运行 `bash xops.sh bench`。原来的 CPU 和磁盘测试仍是 `3`、`4`。
 
-- GB5 需 `curl`、`tar`、`sha256sum` 和可执行的 `/tmp`；以 root 启动时通过 `runuser` 降权为 `nobody`。从 [Geekbench 官方旧版下载页](https://www.geekbench.com/legacy/) 所列 CDN 下载并比对脚本内固定的 SHA-256。仅在确认后运行；**试用版会上传机器信息和结果，可能公开**。请遵守厂商许可及云服务商的资源使用规则。
-- 磁盘测试使用 Direct I/O，不清空系统缓存、不写裸盘。不支持直接读写的文件系统会报错。零填充、云盘缓存、压缩和突发额度都可能影响结果。生产环境请避开高峰期。
+| 性能菜单 | 命令（`bash xops.sh …`） | 用途与影响 |
+| --- | --- | --- |
+| `1` | `info` | 查看系统、架构、CPU、内存、负载、运行时间和磁盘空间，不跑分 |
+| `2` | `gb` | 进入 Geekbench 系列菜单，选择单核 / 多核跑分版本 |
+| `3` | `cpu` | `openssl speed` 单线程 SHA-256 快测，约 3 秒，不代表综合 CPU 性能 |
+| `4` | `disk [目录]` | 默认在当前目录临时顺序写入、读取 256 MiB，要求至少 512 MiB 剩余空间，结束后自动清理 |
+| `5` | `nq` | [NodeQuality](https://github.com/LloydAsp/NodeQuality) 节点综合测试：硬件、IP、网络、回程路由等 |
+| `6` | `tq` | [TcpQuality](https://github.com/ibsgss/TcpQuality) 网络测试：TCP 延迟、重传、吞吐等 |
+
+磁盘测试使用 Direct I/O，不清空系统缓存、不写裸盘。不支持直接读写的文件系统会报错。零填充、云盘缓存、压缩和突发额度都可能影响结果。生产环境请避开高峰期。
+
+### GB 系列
+
+从主菜单选择 **`2 → 2`**，再按下表选择一个版本。也可以直接运行，例如 `bash xops.sh gb7`。比较两台机器时，请使用同一代 Geekbench。
+
+| GB 菜单 | 命令 | 版本 | `/tmp` 最少可用空间 |
+| --- | --- | --- | --- |
+| `1` | `gb5` | Geekbench 5.5.1 | 384 MiB |
+| `2` | `gb6` | Geekbench 6.7.3 | 768 MiB |
+| `3` | `gb7` | Geekbench 7.1.2（Linux 版要求至少 4 GB 内存） | 1536 MiB |
+
+- 支持 x86_64 和 ARM64 预览版。需要 `curl`、`tar`、`sha256sum` 和可执行的 `/tmp`；以 root 启动时通过 `runuser` 降权为 `nobody`。从官方 CDN 下载对应安装包，核对脚本中固定的 SHA-256 后才解压。下载来源：[当前版本](https://www.geekbench.com/download/) · [旧版](https://www.geekbench.com/legacy/) · [ARM 预览版](https://www.geekbench.com/preview/)。
+- **试用版会上传机器信息和成绩，结果可能公开**。确认后 CPU 将高负载运行数分钟，完成后打开输出中的 Geekbench Browser 链接查看结果。请遵守软件许可及服务商的资源使用规则。
+
+### NQ / TQ 第三方测试
+
+从主菜单选择 **`2 → 5`**（NQ）或 **`2 → 6`**（TQ），也可直接运行 `bash xops.sh nq` 或 `bash xops.sh tq`。核对来源后输入 `Y` 或 `y` 继续，直接回车取消。启动后按第三方工具自己的提示选择测试项目。
+
+- NQ 入口：`https://run.NodeQuality.com`。NQ 会上传报告，可能包含 IP 和硬件信息。
+- TQ 入口：`https://tcpquality.ibsgss.uk/run`。TQ 会连接外部测速节点，部分测试可能上传或分享结果。
+- 两个入口都需要 **root 权限**（普通用户需要 `sudo`），会继续下载组件，可能产生大量流量。请在信任来源且服务商允许的情况下运行。XOps 只检查入口下载是否成功、脚本头和 Bash 语法，**不锁定第三方脚本版本，也不保证其内容安全**。
+- XOps 不将下载流直接交给 Bash，也不递归删除第三方工作目录。若提示有残留，请先检查报告和挂载情况。
 
 ## 检查脚本
 
@@ -86,4 +111,4 @@ shellcheck -x xops.sh tests/*.sh
 bash tests/smoke.sh
 ```
 
-本地测试只使用临时目录，不修改真实 SSH 服务，不下载或执行 Geekbench。在 Linux 上会运行约 3 秒的 CPU 快测及一次 256 MiB 临时文件读写。GitHub Actions 额外在一次性 Linux 虚拟机中启动仅监听 `127.0.0.1` 的独立 OpenSSH 实例，验证真实密钥登录、策略切换及定时撤回命令。
+本地测试只使用临时目录，不修改真实 SSH 服务。GB、NQ、TQ 的下载和运行均使用离线模拟，不执行外部跑分程序、不上传结果。在 Linux 上会运行约 3 秒的 CPU 快测及一次 256 MiB 临时文件读写。GitHub Actions 额外在一次性 Linux 虚拟机中启动仅监听 `127.0.0.1` 的独立 OpenSSH 实例，验证真实密钥登录、策略切换及定时撤回命令。
