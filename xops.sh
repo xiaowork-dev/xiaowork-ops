@@ -205,7 +205,7 @@ EXPIRE
 apply_policy() (
     local op=$1 service=$2 target=$3 work unit='' reply
     work=$(mktemp -d "$SSH_DIR/.xops.XXXXXXXX") || return 1
-    # shellcheck disable=SC2329  # 由 EXIT trap 调用。
+    # shellcheck disable=SC2317,SC2329  # 由 EXIT trap 调用。
     finish_change() {
         local changed=0
         trap - EXIT INT TERM HUP
