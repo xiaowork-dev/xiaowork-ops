@@ -194,11 +194,11 @@ schedule_revert() {
 #!/bin/bash
 staged=${0%/*}/policy
 [[ $staged -ef $1 ]] && rm -- "$staged" || exit 0
-rm -- "$1" && /usr/sbin/sshd -t && systemctl reload "$2" || exit 1
+rm -- "$1" && /usr/sbin/sshd -t -f "$3" && systemctl reload "$2" || exit 1
 rm -- "$0" && rmdir -- "${0%/*}"
 EXPIRE
     systemd-run --quiet --unit="$unit" --on-active=180s --timer-property=AccuracySec=1s \
-        /bin/bash "$work/expire" "$target" "$service"
+        /bin/bash "$work/expire" "$target" "$service" "$SSH_MAIN"
 }
 
 # 子 shell 将锁和信号处理限定在单次事务内。任何检查失败均在退出时恢复。
@@ -322,9 +322,17 @@ system_info() {
 }
 
 cpu_test() {
+    local result
     need openssl || return 1
-    printf '单线程 SHA-256 吞吐量 · 16 KiB 数据块 · 约 3 秒（只反映哈希性能）\n'
-    openssl speed -seconds 3 -bytes 16384 -evp sha256
+    printf '单线程 SHA-256 · 16 KiB 数据块 · 测试约 3 秒…\n'
+    result=$(LC_ALL=C openssl speed -elapsed -mr -seconds 3 -bytes 16384 -evp sha256 2>&1) || {
+        fail "OpenSSL 测试失败：$result"; return 1
+    }
+    if ! LC_ALL=C awk -F: '$1=="+F" && $4+0>0 {
+            printf "  吞吐量   %.2f MiB/s（仅反映哈希性能）\n", $4/1048576; found=1
+        } END {exit !found}' <<< "$result"; then
+        fail "无法解析 OpenSSL 输出：$result"; return 1
+    fi
 }
 
 disk_test() (

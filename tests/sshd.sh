@@ -69,3 +69,29 @@ grep -qx 'passwordauthentication yes' <<< "$settings"
 [[ ! -e $SSH_DIR/00-xops-password.conf ]]
 [[ -z $(find "$SSH_DIR" -name '.xops.*' -print) ]]
 printf 'PASS  real OpenSSH: enable, new key-only login, lock, login and restore\n'
+
+# Replay the exact scheduled command immediately using the fixture's sshd.
+# The normal lock above also exercises real systemd timer creation/cancellation.
+(
+    declare -a pending
+    systemd-run() {
+        [[ $3 == --on-active=180s ]] || return 1
+        while [[ $1 == --* ]]; do shift; done
+        pending=("$@")
+    }
+    export server
+    export -f systemctl
+    work=$(mktemp -d "$SSH_DIR/.xops.XXXXXXXX")
+    target="$SSH_DIR/00-xops-password.conf"
+    policy_text lock > "$work/policy"
+    schedule_revert "$work" test "$target" xops-fixture.service
+    ln -T "$work/policy" "$target"
+    check_policy lock
+    systemctl reload xops-fixture.service
+    sleep 1
+    "${pending[@]}"
+    [[ ! -e $target && ! -d $work ]]
+    settings=$(sshd_config -T)
+    grep -qx 'passwordauthentication yes' <<< "$settings"
+    printf 'PASS  independent rollback command restored the previous policy\n'
+)

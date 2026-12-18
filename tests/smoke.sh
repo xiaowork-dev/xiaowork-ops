@@ -116,5 +116,10 @@ if [[ $(uname -s) == Linux ]]; then
     reject disk_test "$T" <<< n
     bash xops.sh info > "$T/info"
     grep -q CPU "$T/info"
+    bash xops.sh cpu > "$T/cpu"
+    grep -q 'MiB/s' "$T/cpu"
+    bash xops.sh disk "$T" <<< y > "$T/disk" 2>&1 || { cat "$T/disk"; exit 1; }
+    [[ -z $(find "$T" -name '.xops.*' -print) ]]
+    printf 'PASS  CPU output and temporary disk read/write cleanup\n'
 fi
 printf 'PASS  benchmark selection and safe defaults\n'

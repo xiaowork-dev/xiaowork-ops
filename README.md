@@ -82,4 +82,4 @@ shellcheck -x xops.sh tests/*.sh
 bash tests/smoke.sh
 ```
 
-本地测试只使用临时目录，不修改真实 SSH 服务，不执行外部跑分。GitHub Actions 额外在一次性 Linux 虚拟机中启动仅监听 `127.0.0.1` 的独立 OpenSSH 实例，验证真实密钥登录及策略切换。
+本地测试只使用临时目录，不修改真实 SSH 服务，不下载或执行 Geekbench。在 Linux 上会运行约 3 秒的 CPU 快测及一次 256 MiB 临时文件读写。GitHub Actions 额外在一次性 Linux 虚拟机中启动仅监听 `127.0.0.1` 的独立 OpenSSH 实例，验证真实密钥登录、策略切换及定时撤回命令。
