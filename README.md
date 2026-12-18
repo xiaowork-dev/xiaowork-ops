@@ -3,7 +3,7 @@
 一个 Bash 文件，两个中文菜单：**SSH 登录管理**和**机器性能测试**。不常驻、不自动安装依赖，只有确认运行 Geekbench 5 时才从外网下载跑分程序。
 
 ```text
-  XOps  v0.1.0   /   vps · x86_64
+  XOps  v0.1.1   /   vps · x86_64
 
   1  SSH 登录管理       公钥 · 授权 · 禁用密码
   2  机器性能测试       系统概况 · GB5 · CPU · 磁盘
@@ -13,13 +13,15 @@
 
 ## 快速使用
 
-已有 `xops.sh` 时，在 Linux 服务器上以**需要登录的账户**运行：
+在 Linux 服务器上以**需要登录的账户**运行。更新时先退出旧版菜单，下方命令会覆盖当前目录的 `xops.sh`：
 
 ```bash
-bash xops.sh
+curl -fsSL https://raw.githubusercontent.com/xiaowork-dev/xiaowork-ops/main/xops.sh -o xops.sh && bash xops.sh
 ```
 
-如果服务器没有 GitHub 权限，直接在已登录 GitHub CLI 的电脑上下载并上传这一个文件即可。将 `alice@HOST` 换成实际的用户名和主机地址。
+已下载新版时直接运行 `bash xops.sh`，用 `bash xops.sh --version` 检查版本。
+
+如果服务器无法访问 GitHub，可以在自己的电脑上下载并上传这一个文件。将 `alice@HOST` 换成实际的用户名和主机地址。
 
 ```bash
 gh repo clone xiaowork-dev/xiaowork-ops
@@ -40,7 +42,9 @@ ssh -t alice@HOST 'bash ~/xops.sh'
    ssh -S none -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -i ~/.ssh/xops_ed25519 -p 22 alice@HOST
    ```
 
-4. 登录成功后回到原窗口按回车。脚本会核验本次操作之后的新公钥登录记录；核验通过才临时禁用密码和键盘交互。**再新建一次密钥连接**，确认能进入后，在原窗口 120 秒内输入 `KEEP`。其他输入或超时会撤回；另有独立的 180 秒 systemd 定时器应对终端意外中断。定时器不能跨重启，请勿在确认期间重启。
+4. 登录成功后回到原窗口按回车。脚本会核验本次操作之后的新公钥登录记录；核验通过才临时禁用密码和键盘交互。**保留原窗口，再新建一次密钥连接**。确认能登录后，在原窗口输入 **`y` 或 `Y`** 并回车保存。保存前会复查策略，保存或撤回后会显示当前全局登录设置。
+   - 输入 `n` 或 `N` 回车立即撤回。其他输入（包括空回车）可以重试，但不会重置 120 秒倒计时。
+   - 超时或断线会撤回；另有独立的 180 秒 systemd 定时器应对终端意外中断。定时器不能跨重启，请勿在确认期间重启。
 5. 如需撤销，运行 `bash xops.sh restore`。它只移除未被手工修改的 XOps 禁用策略，恢复原来的密码设置，不会强制开启密码，也不会删除密钥。
 
 > 禁用操作影响整台服务器上的所有 SSH 用户，也会关闭依赖键盘交互的验证码等方式。请先为所有用户准备可用密钥。它不修改账户密码、sudo、`PermitRootLogin` 或其他认证方式。服务器上生成密钥的选项仅供确有需要时使用：请通过安全渠道取回私钥并在本机验证后，从服务器移除私钥副本。

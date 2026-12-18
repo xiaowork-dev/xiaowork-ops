@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # XOps — XiaoWork 的单文件 Linux 运维工具
 
-VERSION=0.1.0
+VERSION=0.1.1
+LOCK_CONFIRM_SECONDS=120
 SSH_DIR=/etc/ssh/sshd_config.d
 SSH_MAIN=/etc/ssh/sshd_config
 SSH_DAEMON=/usr/sbin/sshd
@@ -124,10 +125,11 @@ ssh_status() {
     settings=$(sshd_config -T) || return 1
     printf '全局配置（不含特定用户的 Match 覆盖）\n'
     awk '
+        function state(value) {return value=="yes" ? "已开启 (yes)" : value=="no" ? "已关闭 (no)" : value}
         $1=="port"                       {print "  监听端口        " $2}
-        $1=="pubkeyauthentication"       {print "  公钥登录        " $2}
-        $1=="passwordauthentication"     {print "  密码登录        " $2}
-        $1=="kbdinteractiveauthentication" || $1=="challengeresponseauthentication" {print "  键盘交互        " $2}
+        $1=="pubkeyauthentication"       {print "  公钥登录        " state($2)}
+        $1=="passwordauthentication"     {print "  密码登录        " state($2)}
+        $1=="kbdinteractiveauthentication" || $1=="challengeresponseauthentication" {print "  键盘交互        " state($2)}
         $1=="permitrootlogin"            {print "  root 策略       " $2}
         $1=="authenticationmethods"      {print "  认证组合        " substr($0, index($0,$2))}
         $1=="authorizedkeysfile"         {print "  授权文件        " substr($0, index($0,$2))}
@@ -186,8 +188,28 @@ check_policy() {
     fi
 }
 
+# 所有重试共用同一截止时间；空输入不代表同意。
+confirm_lock() {
+    local deadline=$((SECONDS + LOCK_CONFIRM_SECONDS)) remaining reply
+    printf '已临时关闭 SSH 密码登录和键盘交互。保留本窗口，再用密钥新建一次连接。\n'
+    while :; do
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || break
+        printf '新连接成功后，输入 Y 保存，N 撤销（不分大小写，剩余 %d 秒）：' "$remaining"
+        IFS=$' \t\r' read -r -t "$remaining" reply || break
+        (( SECONDS < deadline )) || break
+        case $reply in
+            [Yy]) return 0 ;;
+            [Nn]) warn '已取消保存。'; return 1 ;;
+            *) warn '输入无效，请输入 Y 或 N 后回车。' ;;
+        esac
+    done
+    printf '\n'
+    fail '确认超时或输入中断，未保存。'
+}
+
 # 定时器独立于终端。仅当临时文件和生效文件仍是同一 inode 时才能撤回。
-# 定时器和 KEEP 操作竞争删除同一个临时硬链接，只有一方能成功。
+# 定时器和保存操作竞争删除同一个临时硬链接，只有一方能成功。
 schedule_revert() {
     local work=$1 unit=$2 target=$3 service=$4
     cat > "$work/expire" <<'EXPIRE' || return 1
@@ -203,7 +225,7 @@ EXPIRE
 
 # 子 shell 将锁和信号处理限定在单次事务内。任何检查失败均在退出时恢复。
 apply_policy() (
-    local op=$1 service=$2 target=$3 work unit='' reply
+    local op=$1 service=$2 target=$3 work unit=''
     work=$(mktemp -d "$SSH_DIR/.xops.XXXXXXXX") || return 1
     # shellcheck disable=SC2317,SC2329  # 由 EXIT trap 调用。
     finish_change() {
@@ -217,6 +239,7 @@ apply_policy() (
         if (( changed )); then
             if sshd_config -t && systemctl reload "$service"; then
                 warn '已恢复修改前的 SSH 配置。'
+                if [[ $op == lock ]]; then ssh_status || warn '无法读取恢复后的配置，请检查 SSH 服务。'; fi
             else
                 warn '恢复时重载失败！请勿断开现有会话，请在控制台检查 sshd -t。'
             fi
@@ -242,14 +265,17 @@ apply_policy() (
     fi
     systemctl reload "$service" || { fail 'SSH 重载失败。'; return 1; }
     if [[ $op == lock ]]; then
-        printf '已临时禁用密码和键盘交互。请再次新建密钥连接，保留本窗口。\n'
-        printf '确认能登录后，120 秒内输入 KEEP 保存；其他输入、超时或断线将撤回：'
-        IFS= read -r -t 120 reply && [[ $reply == KEEP ]] || return 1
+        confirm_lock || return 1
         [[ $work/policy -ef $target ]] || { fail '临时策略已过期。'; return 1; }
+        check_policy lock || { fail '保存前复查未通过，未保存。'; return 1; }
     fi
     if [[ $op == restore ]]; then rm -- "$work/prior" || return 1
     else rm -- "$work/policy" || return 1; fi
-    ok 'SSH 策略已生效。'
+    if [[ $op == lock ]]; then
+        ok '已保存：SSH 密码登录和键盘交互已关闭，公钥登录已开启。'
+    else
+        ok 'SSH 策略已生效。'
+    fi
     ssh_status
 )
 

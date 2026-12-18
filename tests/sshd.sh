@@ -59,7 +59,11 @@ login
 if ssh_policy lock <<< $'y\n'; then exit 1; fi
 [[ ! -e $SSH_DIR/00-xops-password.conf ]]
 # A fresh sshd event must be observed via journald, not a fabricated log line.
-ssh_policy lock < <(printf 'y\n'; sleep 1; login; sleep 1; printf '\nKEEP\n')
+ssh_policy lock < <(
+    printf 'y\n'; sleep 1; login; sleep 1; printf '\n'
+    # Reconnect under the temporary policy before confirming in lowercase.
+    sleep 1; login && printf 'y\n'
+)
 check_policy lock
 sleep 1
 login

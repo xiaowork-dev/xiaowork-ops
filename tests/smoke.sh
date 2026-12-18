@@ -86,17 +86,36 @@ sshd_config() {
     fi
 }
 systemd-run() { [[ ${no_timer:-0} == 0 ]]; }
-systemctl() { [[ $1 != reload || ${bad_reload:-0} == 0 ]]; }
+systemctl() {
+    if [[ $1 == reload && ${drift:-0} == 1 ]]; then ignored=1; fi
+    [[ $1 != reload || ${bad_reload:-0} == 0 ]]
+}
 # Exercise real temporary-file transactions, including rollback paths.
-for fault in bad_config ignored no_timer bad_reload; do
+for fault in bad_config ignored no_timer bad_reload drift; do
     printf -v "$fault" 1
-    reject apply_policy lock fixture "$target" <<< KEEP
+    reject apply_policy lock fixture "$target" <<< y
     [[ ! -e $target ]]
     unset "$fault"
 done
-reject apply_policy lock fixture "$target" <<< cancel
+# Only a single Y/y commits. N/n cancels immediately, even with a queued yes.
+for reply in n N; do
+    if apply_policy lock fixture "$target" <<< "$reply"$'\ny' > "$T/undo" 2>&1; then exit 1; fi
+    grep -q '密码登录 .*已开启 (yes)' "$T/undo"
+    [[ ! -e $target ]]
+done
+reject apply_policy lock fixture "$target" </dev/null
+reject apply_policy lock fixture "$target" <<< $'\nkeep\nyes'
 [[ ! -e $target ]]
-apply_policy lock fixture "$target" <<< KEEP >/dev/null
+[[ $LOCK_CONFIRM_SECONDS == 120 ]]
+# A typo after 1 s must not extend the 2 s test window to accept a late Y.
+LOCK_CONFIRM_SECONDS=2 reject confirm_lock < <(sleep 1; printf 'typo\n'; sleep 1.5; printf 'Y\n')
+apply_policy lock fixture "$target" <<< Y > "$T/saved"
+grep -q '密码登录 .*已关闭 (no)' "$T/saved"
+apply_policy restore fixture "$target" >/dev/null
+apply_policy lock fixture "$target" <<< $'keep\n\n y \r' > "$T/retry" 2>&1
+[[ $(grep -c '输入无效' "$T/retry") -eq 2 ]]
+grep -q '已保存：SSH 密码登录和键盘交互已关闭' "$T/retry"
+printf 'PASS  Y/y confirmation, N/n rollback, retry, fixed deadline and final status\n'
 cmp -s "$target" <(policy_text lock)
 bad_reload=1 reject apply_policy restore fixture "$target"
 cmp -s "$target" <(policy_text lock)
