@@ -1,0 +1,85 @@
+# XOps · 小型 Linux 运维工具
+
+一个 Bash 文件，两个中文菜单：**SSH 登录管理**和**机器性能测试**。不常驻、不自动安装依赖，只有确认运行 Geekbench 5 时才从外网下载跑分程序。
+
+```text
+  XOps  v0.1.0   /   vps · x86_64
+
+  1  SSH 登录管理       公钥 · 授权 · 禁用密码
+  2  机器性能测试       系统概况 · GB5 · CPU · 磁盘
+
+  0  退出
+```
+
+## 快速使用
+
+已有 `xops.sh` 时，在 Linux 服务器上以**需要登录的账户**运行：
+
+```bash
+bash xops.sh
+```
+
+如果服务器没有 GitHub 权限，直接在已登录 GitHub CLI 的电脑上下载并上传这一个文件即可。将 `alice@HOST` 换成实际的用户名和主机地址。
+
+```bash
+gh repo clone xiaowork-dev/xiaowork-ops
+cd xiaowork-ops
+scp xops.sh alice@HOST:~/xops.sh
+ssh -t alice@HOST 'bash ~/xops.sh'
+```
+
+非默认端口用 `scp -P 端口`、`ssh -p 端口`。无需在服务器上保存 GitHub 令牌。菜单输入 `0` 返回或退出，也可以直接运行下方命令。
+
+## 01 · 从密码切换到密钥
+
+1. **在自己的电脑上**运行 `bash xops.sh keygen`（Linux、Git Bash 等），按提示设置密钥口令。已有密钥可跳过。新密钥保存在 `~/.ssh/xops_ed25519`，**只复制以 `ssh-ed25519` 开头的 `.pub` 公钥**，不要发送私钥。Windows PowerShell 也可用 `ssh-keygen -t ed25519` 在本地生成。
+2. **在服务器上**以目标账户运行 `bash xops.sh add-key`，粘贴公钥并核对指纹。`bash xops.sh status` 查看全局配置；仅当公钥登录未开启时运行 `bash xops.sh enable`。脚本只在处理系统策略时请求管理员权限，不要用 `sudo` 给普通用户生成或添加密钥。
+3. **保留原会话，先确认能使用服务商的救援控制台。** 运行 `bash xops.sh lock`。出现提示后，从另一终端用同一账户建立一条新连接（按实际情况修改路径、端口和地址）：
+
+   ```bash
+   ssh -S none -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -i ~/.ssh/xops_ed25519 -p 22 alice@HOST
+   ```
+
+4. 登录成功后回到原窗口按回车。脚本会核验本次操作之后的新公钥登录记录；核验通过才临时禁用密码和键盘交互。**再新建一次密钥连接**，确认能进入后，在原窗口 120 秒内输入 `KEEP`。其他输入或超时会撤回；另有独立的 180 秒 systemd 定时器应对终端意外中断。定时器不能跨重启，请勿在确认期间重启。
+5. 如需撤销，运行 `bash xops.sh restore`。它只移除未被手工修改的 XOps 禁用策略，恢复原来的密码设置，不会强制开启密码，也不会删除密钥。
+
+> 禁用操作影响整台服务器上的所有 SSH 用户，也会关闭依赖键盘交互的验证码等方式。请先为所有用户准备可用密钥。它不修改账户密码、sudo、`PermitRootLogin` 或其他认证方式。服务器上生成密钥的选项仅供确有需要时使用：请通过安全渠道取回私钥并在本机验证后，从服务器移除私钥副本。
+
+| 命令（`bash xops.sh …`） | 用途 |
+| --- | --- |
+| `ssh` / `bench` | 打开对应子菜单 |
+| `keygen` | 生成带口令提示的 Ed25519 密钥，不覆盖现有文件，不自动授权 |
+| `add-key [文件.pub]` | 粘贴或读取一行公钥，按指纹去重，追加到当前用户的 `~/.ssh/authorized_keys` |
+| `keys` / `status` | 查看公钥指纹 / SSH 服务端全局配置 |
+| `enable` | 如有需要，开启全局公钥认证 |
+| `lock` / `restore` | 验证后禁用密码和键盘交互 / 撤销该操作 |
+| `--help` / `--version` | 查看命令说明 / 版本 |
+
+### SSH 支持范围
+
+- 以 Ubuntu 22.04/24.04、Debian 12 等采用 **systemd + OpenSSH** 默认配置的 Linux 系统为目标。需要 Bash、OpenSSH、GNU coreutils、`flock`、`journalctl`、`systemd-run` 等。普通用户修改全局配置需要 `sudo`。
+- 只管理 `/etc/ssh/sshd_config.d/00-xops-pubkey.conf` 和 `00-xops-password.conf`，不重写 `sshd_config`。修改后先用 `sshd -t`、`sshd -T` 检查再重载 `ssh` 或 `sshd`，不重启服务。默认使用 `/etc/ssh/sshd_config`；自定义启动参数、端口转发至其他守护进程等场景请手工管理。
+- 需要主配置在冲突项之前 `Include /etc/ssh/sshd_config.d/*.conf`。若存在 `Match`、嵌套 Include、组合认证、日志不可用等风险，脚本会拒绝自动禁用密码。仅支持默认授权文件路径；其他路径请先核对 `status` 输出。
+- 出现意外时，保持已连接的会话，在控制台检查 `sudo /usr/sbin/sshd -t` 和 `sudo journalctl -u ssh -u sshd`。必要时只将 `00-xops-password.conf` 移出加载目录，校验通过后再重载实际的 SSH 服务。
+
+## 02 · 机器性能测试
+
+| 命令（`bash xops.sh …`） | 用途与影响 |
+| --- | --- |
+| `info` | 查看系统、架构、CPU、内存、负载、运行时间和磁盘空间，不跑分 |
+| `gb5` | Geekbench 5.5.1 CPU 测试，支持 x86_64 和 ARM64 预览版；见输出中的结果链接 |
+| `cpu` | `openssl speed` 单线程 SHA-256 快测，约 3 秒，不代表综合 CPU 性能 |
+| `disk [目录]` | 默认在当前目录临时顺序写入、读取 256 MiB，要求至少 512 MiB 剩余空间，结束后自动清理 |
+
+- GB5 需 `curl`、`tar`、`sha256sum` 和可执行的 `/tmp`；以 root 启动时通过 `runuser` 降权为 `nobody`。从 [Geekbench 官方旧版下载页](https://www.geekbench.com/legacy/) 所列 CDN 下载并比对脚本内固定的 SHA-256。仅在确认后运行；**试用版会上传机器信息和结果，可能公开**。请遵守厂商许可及云服务商的资源使用规则。
+- 磁盘测试使用 Direct I/O，不清空系统缓存、不写裸盘。不支持直接读写的文件系统会报错。零填充、云盘缓存、压缩和突发额度都可能影响结果。生产环境请避开高峰期。
+
+## 检查脚本
+
+```bash
+bash -n xops.sh
+shellcheck -x xops.sh tests/*.sh
+bash tests/smoke.sh
+```
+
+本地测试只使用临时目录，不修改真实 SSH 服务，不执行外部跑分。GitHub Actions 额外在一次性 Linux 虚拟机中启动仅监听 `127.0.0.1` 的独立 OpenSSH 实例，验证真实密钥登录及策略切换。

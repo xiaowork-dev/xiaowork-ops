@@ -1,0 +1,10 @@
+# Local key material and benchmark downloads
+.ssh/
+*.pub
+*.pem
+*.key
+id_*
+xops_ed25519*
+Geekbench-*/
+*.tar.gz
+.xops.*

@@ -1,0 +1,26 @@
+name: Linux checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Bash and ShellCheck
+        run: |
+          bash -n xops.sh
+          shellcheck -x xops.sh tests/*.sh
+      - name: Offline smoke tests
+        run: bash tests/smoke.sh
+      - name: Isolated OpenSSH integration
+        run: |
+          if ! test -x /usr/sbin/sshd; then
+            sudo apt-get update -qq
+            sudo apt-get install -y openssh-server
+          fi
+          sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash tests/sshd.sh
