@@ -113,12 +113,11 @@ reject apply_policy lock fixture "$target" </dev/null
 reject apply_policy lock fixture "$target" <<< $'\nkeep\nyes'
 [[ ! -e $target ]]
 [[ $LOCK_CONFIRM_SECONDS == 120 ]]
-# Advance the clock between reads without writing to a closed timeout pipe.
-(
-    read() { builtin read "$@" || return 1; SECONDS=$((SECONDS + 65)); }
-    if confirm_lock <<< $'typo\ny' > "$T/deadline" 2>&1; then exit 1; fi
-    grep -q '剩余 5[0-9] 秒' "$T/deadline" || { cat "$T/deadline" >&2; exit 1; }
-)
+# A typo after the first second must use the remaining budget, not restart it.
+if LOCK_CONFIRM_SECONDS=3 confirm_lock < <(sleep 1.2; printf 'typo\n'; sleep 3) > "$T/deadline" 2>&1; then
+    cat "$T/deadline" >&2; exit 1
+fi
+grep -q '剩余 [12] 秒' "$T/deadline" || { cat "$T/deadline" >&2; exit 1; }
 # Also exercise a real timed read and the EXIT rollback with an idle terminal.
 LOCK_CONFIRM_SECONDS=1 reject apply_policy lock fixture "$target" < <(sleep 2)
 [[ ! -e $target ]]
